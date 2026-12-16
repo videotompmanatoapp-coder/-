@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>軽量スマホAI＆ビューア</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: sans-serif;
+      background: #ffffff;
+      color: #111111;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      background: #f4f4f4;
+      border-bottom: 1px solid #cccccc;
+      padding: 8px;
+      display: flex;
+      gap: 6px;
+      z-index: 10;
+    }
+    header button {
+      flex: 1;
+      padding: 8px;
+      font-size: 14px;
+      border: 1px solid #888888;
+      background: #ffffff;
+      color: #111111;
+      cursor: pointer;
+    }
+    header button.active {
+      background: #111111;
+      color: #ffffff;
+    }
+    .panel { display: none; padding: 10px; }
+    .panel.active { display: block; }
+    #chat-log {
+      height: 62vh;
+      overflow-y: auto;
+      border: 1px solid #cccccc;
+      padding: 8px;
+      margin-bottom: 8px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .msg-user { margin-bottom: 10px; font-weight: bold; }
+    .msg-ai { margin-bottom: 14px; background: #f9f9f9; padding: 6px; border-left: 3px solid #333; }
+    .input-row { display: flex; gap: 6px; }
+    input[type="text"], textarea {
+      width: 100%;
+      padding: 8px;
+      font-size: 14px;
+      border: 1px solid #888888;
+      background: #ffffff;
+      color: #111111;
+    }
+    .btn {
+      padding: 8px 12px;
+      font-size: 14px;
+      border: 1px solid #111111;
+      background: #111111;
+      color: #ffffff;
+      white-space: nowrap;
+    }
+    .viewer-bar {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+    .viewer-bar input { flex: 1; min-width: 180px; }
+    iframe {
+      width: 100%;
+      height: 65vh;
+      border: 1px solid #cccccc;
+      background: #ffffff;
+    }
+    .hint { font-size: 12px; color: #555555; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <header>
+    <button id="tab-chat" class="active" onclick="switchTab('chat')">チャット</button>
+    <button id="tab-viewer" onclick="switchTab('viewer')">ニュース/GitHub</button>
+  </header>
+
+  <section id="panel-chat" class="panel active">
+    <div id="chat-log"></div>
+    <div class="input-row">
+      <input id="prompt-input" type="text" placeholder="日本語で入力..." />
+      <button class="btn" onclick="sendChat()">送信</button>
+    </div>
+    <div class="hint">
+      APIエンドポイント: <input id="api-url" type="text" value="http://127.0.0.1:1337/v1/chat/completions" style="margin-top:4px;" />
+    </div>
+  </section>
+
+  <section id="panel-viewer" class="panel">
+    <div class="viewer-bar">
+      <input id="page-url" type="text" value="https://github.com/" placeholder="ニュースやGitHubのURLを入力" />
+      <button class="btn" onclick="loadViewer()">表示</button>
+    </div>
+    <div class="viewer-bar">
+      <button class="btn" onclick="quickOpen('https://news.yahoo.co.jp/')">ニュース例</button>
+      <button class="btn" onclick="quickOpen('https://github.com/trending')">GitHub例</button>
+    </div>
+    <iframe id="web-frame" src="about:blank"></iframe>
+    <div class="hint">※サイト側の制限でiframe表示できない場合は、URLをコピーして別タブで開いてください。</div>
+  </section>
+
+  <script>
+    const historyMsgs = [];
+
+    function switchTab(name) {
+      document.getElementById('panel-chat').classList.toggle('active', name === 'chat');
+      document.getElementById('panel-viewer').classList.toggle('active', name === 'viewer');
+      document.getElementById('tab-chat').classList.toggle('active', name === 'chat');
+      document.getElementById('tab-viewer').classList.toggle('active', name === 'viewer');
+    }
+
+    function appendLog(cls, text) {
+      const log = document.getElementById('chat-log');
+      const div = document.createElement('div');
+      div.className = cls;
+      div.textContent = text;
+      log.appendChild(div);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    async function sendChat() {
+      const input = document.getElementById('prompt-input');
+      const endpoint = document.getElementById('api-url').value.trim();
+      const text = input.value.trim();
+      if (!text) return;
+
+      input.value = '';
+      appendLog('msg-user', 'あなた: ' + text);
+      historyMsgs.push({ role: 'user', content: text });
+      if (historyMsgs.length > 8) historyMsgs.splice(0, historyMsgs.length - 8);
+
+      const loading = document.createElement('div');
+      loading.className = 'msg-ai';
+      loading.textContent = 'AI: 生成中...';
+      const log = document.getElementById('chat-log');
+      log.appendChild(loading);
+
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: 'local-model',
+            messages: historyMsgs.slice(-6),
+            stream: false
+          })
+        });
+        const data = await res.json();
+        const reply = data?.choices?.[0]?.message?.content ?? '応答を取得できませんでした。';
+        loading.textContent = 'AI: ' + reply;
+        historyMsgs.push({ role: 'assistant', content: reply });
+      } catch (err) {
+        loading.textContent = 'AI: 接続エラー（ローカルAIサーバーが起動しているかURLを確認してください）';
+      }
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function loadViewer() {
+      const url = document.getElementById('page-url').value.trim();
+      if (!url) return;
+      document.getElementById('web-frame').src = url;
+    }
+
+    function quickOpen(url) {
+      document.getElementById('page-url').value = url;
+      loadViewer();
+    }
+  </script>
+</body>
+</html>
